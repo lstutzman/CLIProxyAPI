@@ -1,52 +1,9 @@
 package misc
 
 import (
-	"context"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"testing"
-	"time"
 )
-
-func overrideAntigravityVersionURLsForTest(t *testing.T, hubManifestURL string) func() {
-	t.Helper()
-
-	oldHubManifest := antigravityHubLatestManifestURL
-	antigravityHubLatestManifestURL = hubManifestURL
-
-	return func() {
-		antigravityHubLatestManifestURL = oldHubManifest
-	}
-}
-
-func overrideAntigravityVersionCacheForTest(t *testing.T, version string, expiry time.Time) func() {
-	t.Helper()
-
-	antigravityVersionMu.Lock()
-	oldVersion := cachedAntigravityVersion
-	oldExpiry := antigravityVersionExpiry
-	cachedAntigravityVersion = version
-	antigravityVersionExpiry = expiry
-	antigravityVersionMu.Unlock()
-
-	return func() {
-		antigravityVersionMu.Lock()
-		cachedAntigravityVersion = oldVersion
-		antigravityVersionExpiry = oldExpiry
-		antigravityVersionMu.Unlock()
-	}
-}
-
-func TestAntigravityLatestVersionUsesCurrentHubFallback(t *testing.T) {
-	restore := overrideAntigravityVersionCacheForTest(t, "", time.Time{})
-	defer restore()
-
-	version := AntigravityLatestVersion()
-	if version != antigravityFallbackVersion {
-		t.Fatalf("AntigravityLatestVersion() = %q, want %q", version, antigravityFallbackVersion)
-	}
-}
 
 // Cloud Code resolves newer models only for clients reporting at least 2.23.0;
 // older versions get 404 Requested entity was not found.
@@ -62,28 +19,10 @@ func TestAntigravityFallbackVersionMeetsBackendFloor(t *testing.T) {
 	}
 }
 
-func TestAntigravityUserAgentUsesHubFamily(t *testing.T) {
-	for _, tc := range []struct {
-		version string
-		want    string
-	}{
-		{"2.23.0", "antigravity/hub/2.23.0 (aidev_client; os_type=darwin; arch=arm64; cl=998057262)"},
-		{"2.24.0", "antigravity/hub/2.24.0 (aidev_client; os_type=darwin; arch=arm64; cl=1000335682)"},
-		{"2.25.0", "antigravity/hub/2.25.0 (aidev_client; os_type=darwin; arch=arm64)"},
-	} {
-		t.Run(tc.version, func(t *testing.T) {
-			restore := overrideAntigravityVersionCacheForTest(t, tc.version, time.Now().Add(time.Hour))
-			defer restore()
-			if got := AntigravityUserAgent(); got != tc.want {
-				t.Fatalf("AntigravityUserAgent() = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestAntigravityFallbackVersionHasMatchingChangelist(t *testing.T) {
-	if antigravityHubChangelists[antigravityFallbackVersion] == "" {
-		t.Fatal("fallback version must be updated together with its verified changelist")
+func TestAntigravityUserAgentUsesFixedHubVersion(t *testing.T) {
+	const want = "antigravity/hub/2.24.0 (aidev_client; os_type=darwin; arch=arm64; cl=1000335682)"
+	if got := AntigravityUserAgent(); got != want {
+		t.Fatalf("AntigravityUserAgent() = %q, want %q", got, want)
 	}
 }
 
@@ -106,10 +45,7 @@ func TestAntigravityVersionFromUserAgentParsesLegacyFamily(t *testing.T) {
 }
 
 func TestAntigravityLoadCodeAssistUserAgentUsesShortUA(t *testing.T) {
-	restore := overrideAntigravityVersionCacheForTest(t, "2.2.1", time.Now().Add(time.Hour))
-	defer restore()
-
-	want := "antigravity/hub/2.2.1 (aidev_client; os_type=darwin; arch=arm64)"
+	want := AntigravityUserAgent()
 	if got := AntigravityLoadCodeAssistUserAgent(""); got != want {
 		t.Fatalf("AntigravityLoadCodeAssistUserAgent() = %q, want %q", got, want)
 	}
@@ -119,56 +55,8 @@ func TestAntigravityLoadCodeAssistUserAgentUsesShortUA(t *testing.T) {
 }
 
 func TestAntigravityOnboardUserUserAgentUsesLongUA(t *testing.T) {
-	restore := overrideAntigravityVersionCacheForTest(t, "2.2.1", time.Now().Add(time.Hour))
-	defer restore()
-
-	want := "antigravity/hub/2.2.1 (aidev_client; os_type=darwin; arch=arm64) google-api-nodejs-client/10.3.0"
+	want := AntigravityUserAgent() + " google-api-nodejs-client/10.3.0"
 	if got := AntigravityOnboardUserUserAgent(""); got != want {
 		t.Fatalf("AntigravityOnboardUserUserAgent() = %q, want %q", got, want)
-	}
-}
-
-func TestFetchAntigravityLatestVersionUsesHubManifest(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/hub/latest-arm64-mac.yml":
-			if got := r.Header.Get("User-Agent"); got != "electron-builder" {
-				t.Errorf("hub manifest User-Agent = %q, want %q", got, "electron-builder")
-			}
-			if got := r.Header.Get("Cache-Control"); got != "no-cache" {
-				t.Errorf("hub manifest Cache-Control = %q, want %q", got, "no-cache")
-			}
-			w.Header().Set("Content-Type", "application/yaml")
-			_, _ = w.Write([]byte("version: 2.2.1\npath: Antigravity-arm64-mac.zip\n"))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	restore := overrideAntigravityVersionURLsForTest(t, server.URL+"/hub/latest-arm64-mac.yml")
-	defer restore()
-
-	version, errFetch := fetchAntigravityLatestVersion(context.Background())
-	if errFetch != nil {
-		t.Fatalf("fetchAntigravityLatestVersion() error = %v", errFetch)
-	}
-	if version != "2.2.1" {
-		t.Fatalf("fetchAntigravityLatestVersion() = %q, want %q", version, "2.2.1")
-	}
-}
-
-func TestFetchAntigravityLatestVersionReturnsHubManifestError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "temporary outage", http.StatusInternalServerError)
-	}))
-	defer server.Close()
-
-	restore := overrideAntigravityVersionURLsForTest(t, server.URL+"/hub/latest-arm64-mac.yml")
-	defer restore()
-
-	_, errFetch := fetchAntigravityLatestVersion(context.Background())
-	if errFetch == nil {
-		t.Fatal("fetchAntigravityLatestVersion() error = nil, want error")
 	}
 }

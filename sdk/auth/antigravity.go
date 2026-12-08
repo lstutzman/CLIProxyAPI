@@ -271,11 +271,10 @@ func AntigravityUserAgent() string {
 	return misc.AntigravityUserAgent()
 }
 
-// StartAntigravityVersionUpdater starts background refresh for the Antigravity Hub version.
-// Pass a process-lifetime ctx; it runs only once and is not auto-started by SDK packages.
-func StartAntigravityVersionUpdater(ctx context.Context) {
-	misc.StartAntigravityVersionUpdater(ctx)
-}
+// StartAntigravityVersionUpdater is retained for SDK compatibility.
+//
+// Deprecated: the Antigravity User-Agent uses a fixed version.
+func StartAntigravityVersionUpdater(context.Context) {}
 
 // AntigravityRequestUserAgent returns the User-Agent for Antigravity runtime requests,
 // falling back to AntigravityUserAgent when userAgent is empty.
